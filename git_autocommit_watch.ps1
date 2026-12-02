@@ -3,13 +3,28 @@ $repo = "C:\Users\nayar\OneDrive\Desktop\Hiring\data-companies"
 $log  = Join-Path $repo "git_autocommit.log"
 Set-Location $repo
 
-# Single-instance guard: if another watcher is running, exit quietly.
-$existing = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
-    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*git_autocommit_watch.ps1*' }
-if ($existing) {
-    Add-Content $log ("{0} WATCHER SKIPPED (already running PID {1})" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $existing.ProcessId)
-    exit 0
+# Single-instance guard: lock file holds the watcher PID. If that PID is
+# still a live powershell running this script, exit; otherwise take the lock.
+$lock = Join-Path $repo "git_autocommit.lock"
+if (Test-Path $lock) {
+    $lockedPid = (Get-Content $lock -ErrorAction SilentlyContinue).Trim()
+    if ($lockedPid -and $lockedPid -ne [string]$PID) {
+        $alive = Get-Process -Id $lockedPid -ErrorAction SilentlyContinue
+        if ($alive) {
+            Add-Content $log ("{0} WATCHER SKIPPED (already running PID {1})" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $lockedPid)
+            exit 0
+        }
+    }
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
 }
+Set-Content $lock ([string]$PID)
+try {
+    $me = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $PID) -ErrorAction SilentlyContinue
+    if ($me -and $me.CommandLine -notlike '*git_autocommit_watch.ps1*') {
+        Add-Content $log ("{0} WATCHER REFUSED (not launched from script)" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"))
+        exit 0
+    }
+} catch { }
 
 # Only watch code/config files; never runtime artifacts or data.
 $exts = @(".py", ".ps1", ".bat", ".md", ".txt", ".json", ".gitignore", "requirements.txt")
