@@ -31,6 +31,8 @@ from .fields import now_iso, extract_labeled_fields, experience_year_range, clea
 from .clean_html import html_to_plain_text
 from .detect_language import detect_language
 from .urlutils import normalize_website, hostname
+from .ats import registrable_domain, detect_ats_in_url
+from .ownership import slug_matches_company
 
 log = logging.getLogger("job_scraper")
 
@@ -290,6 +292,59 @@ def _company_key(row):
     return "%s|%s" % (row[0], row[1])
 
 
+def _squash(value):
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def _ats_slug(job_url):
+    """Return (ats, tenant/slug) for a job URL, ignoring numeric job IDs."""
+    ats, captured = detect_ats_in_url(job_url)
+    if ats == "greenhouse":
+        # detect_ats_in_url captures the job id; the tenant is the path
+        # segment before /jobs/ (job-boards.greenhouse.io/<tenant>/jobs/<id>).
+        m = re.search(r"greenhouse\.io/([^/?#]+)", job_url or "", re.I)
+        if m:
+            captured = m.group(1)
+    if captured and not captured.isdigit() and captured.lower() not in (
+            "jobs", "job", "careers", "embed", "job_board"):
+        return ats, captured
+    return ats, ""
+
+
+def _job_url_is_owned(job_url, resolved_website, name):
+    """Final ownership gate: the posting must live on the company's site or
+    on an ATS board whose slug matches the company name or website.
+
+    Web-search fallbacks can otherwise attach a job from an unrelated
+    organisation (a school district ending up with a university's job).
+    """
+    job_url = (job_url or "").strip()
+    if not job_url:
+        return False
+    job_domain = registrable_domain(hostname(job_url))
+    if not job_domain:
+        return False
+    site_domain = registrable_domain(hostname(resolved_website)) if resolved_website else ""
+    if site_domain and job_domain == site_domain:
+        return True
+    # A posting on the company's own domain is owned even when the resolved
+    # website was wrong or empty (e.g. careers.acme.com for "Acme").
+    job_label = _squash(job_domain.split(".")[0])
+    if job_label and slug_matches_company(job_label, name):
+        return True
+    ats, slug = _ats_slug(job_url)
+    if ats and slug:
+        site_label = _squash((site_domain or "").split(".")[0])
+        ats_label = _squash(slug)
+        if site_label and (ats_label == site_label
+                           or ats_label.startswith(site_label)
+                           or site_label.startswith(ats_label)):
+            return True
+        if slug_matches_company(slug, name):
+            return True
+    return False
+
+
 def run(
     input_file=INPUT_FILE,
     output_file=OUTPUT_FILE,
@@ -436,6 +491,11 @@ def run(
 
         out_rows = []
         for j in jobs:
+            job_url = j.get("job_url", "")
+            if not _job_url_is_owned(job_url,
+                                     details.get("resolved_website") or web,
+                                     name):
+                continue
             raw_description = j.get("job_description", "")
             clean_description = html_to_plain_text(raw_description)
             csv_description = clean_text(clean_description, max_len=30000)
@@ -478,7 +538,7 @@ def run(
                 # made correct quoted CSV look column-shifted in text viewers.
                 "job_description": csv_description,
                 "job_description_clean": csv_description,
-                "job_url": j.get("job_url", ""),
+                "job_url": job_url,
                 "salary_disclosed": bool(j.get("salary") or j.get("min_salary") or j.get("max_salary")),
                 "salary": j.get("salary", ""),
                 "min_salary": j.get("min_salary", ""),

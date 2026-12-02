@@ -685,7 +685,10 @@ def is_company_board_vendor(name):
     return canonical_ats_name(name) not in NON_COMPANY_BOARD_VENDORS
 
 def detect_ats_in_url(url):
-    url = ensure_https(url or "")
+    # Huge/garbage URLs (redirect links, blobs, data URIs) cost CPU across the
+    # whole pattern table and never contain a board host.  Truncate before
+    # matching: every real ATS board URL is short.
+    url = ensure_https((url or "")[:600])
     for ats, pat in ATS_URL_PATTERNS:
         m = pat.search(url)
         if m:
@@ -718,6 +721,9 @@ def ats_urls_in_html(html, base_url):
     soup = BeautifulSoup(html, "html.parser")
     found = []
     seen = set()
+    # Hard cap on scanned attributes: a multi-MB page with tens of thousands
+    # of elements would otherwise spend minutes in the pattern table.
+    scan_budget = 20000
 
     def consider(raw):
         if not raw:
@@ -733,16 +739,26 @@ def ats_urls_in_html(html, base_url):
     for tag, attr in (("a", "href"), ("iframe", "src"), ("frame", "src"),
                       ("script", "src"), ("form", "action"), ("link", "href"),
                       ("embed", "src"), ("object", "data"), ("area", "href")):
+        if scan_budget <= 0:
+            break
         for element in soup.find_all(tag):
             consider(element.get(attr))
+            scan_budget -= 1
+            if scan_budget <= 0:
+                break
 
     # data-* attributes and inline JS often carry the board URL too.
     for element in soup.find_all(True):
+        if scan_budget <= 0:
+            break
         for key, value in (element.attrs or {}).items():
+            if scan_budget <= 0:
+                break
             if isinstance(value, str) and key.startswith("data-") and "http" in value:
                 match = re.search(r"https?://[^\s\"'<>]+", value)
                 if match:
                     consider(match.group(0))
+            scan_budget -= 1
 
     for match in re.finditer(r"https?://[^\s\"'<>()]{6,300}", html):
         consider(match.group(0))

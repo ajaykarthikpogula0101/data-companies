@@ -121,13 +121,23 @@ def _looks_resolvable(host):
     return "." in host
 
 
+try:
+    import dns.resolver as _DNS_RESOLVER_MODULE  # noqa: F401
+    _DNS_RESOLVER = _DNS_RESOLVER_MODULE.Resolver
+except Exception:
+    _DNS_RESOLVER = None
+
+
 def _resolve_with_dnspython(host, port, family, type_, proto, flags):
-    """Ask public resolvers directly.  Silently unavailable without dnspython."""
-    try:
-        import dns.resolver  # type: ignore
-    except Exception:
+    """Ask public resolvers directly.  Silently unavailable without dnspython.
+
+    ``dns.resolver`` is imported here at module load, never lazily inside a
+    worker thread: a lazy import that stalls or contends on the import lock
+    freezes every thread of the process.
+    """
+    if _DNS_RESOLVER is None:
         return None
-    resolver = dns.resolver.Resolver(configure=False)
+    resolver = _DNS_RESOLVER(configure=False)
     resolver.nameservers = list(DNS_FALLBACK_SERVERS)
     resolver.lifetime = 8.0
     resolver.timeout = 4.0

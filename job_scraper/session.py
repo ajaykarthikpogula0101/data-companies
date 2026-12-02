@@ -28,6 +28,38 @@ if ALLOW_INSECURE_SSL:
     except Exception:
         pass
 
+# Force IPv4.  This machine's network answers AAAA records via a slow
+# NAT64/DNS64 path; connects to international hosts over IPv6 stall until the
+# read timeout, and with retries each URL costs minutes.  urllib3 consults
+# HAS_IPV6 to choose between AF_INET6 and AF_INET.
+try:
+    from urllib3.util import connection as _urllib3_connection
+    _urllib3_connection.HAS_IPV6 = False
+except Exception:
+    pass
+
+# The Windows certificate-store load takes minutes on this machine, and
+# urllib3 builds a context per connection pool (i.e. per new host) and each
+# build loads the store again.  Cache the built contexts and reuse them.
+try:
+    from urllib3.util import ssl_ as _urllib3_ssl
+    _URLLIB3_SSL_ORIGINAL = _urllib3_ssl.create_urllib3_context
+    _SSL_CONTEXT_CACHE = {}
+    _SSL_CONTEXT_LOCK = threading.Lock()
+
+    def _cached_urllib3_context(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        with _SSL_CONTEXT_LOCK:
+            ctx = _SSL_CONTEXT_CACHE.get(key)
+            if ctx is None:
+                ctx = _URLLIB3_SSL_ORIGINAL(*args, **kwargs)
+                _SSL_CONTEXT_CACHE[key] = ctx
+            return ctx
+
+    _urllib3_ssl.create_urllib3_context = _cached_urllib3_context
+except Exception:
+    pass
+
 # Install the DNS cache as soon as any session module is imported so that
 # worker threads created later all share it.
 netcache.install()
@@ -129,7 +161,7 @@ class ScrapeSession:
                 # unverified-TLS fallback, so urllib3's budget stays small.
                 # A TLS handshake error is classified as "other" and was
                 # burning the full total (5 attempts) before we saw it.
-                total=2,
+                total=1,
                 other=0,
                 # Connect failures (a bad certificate among them) are retried
                 # by the loop in fetch(), which can also fall back to an
@@ -138,9 +170,11 @@ class ScrapeSession:
                 connect=1,
                 # Read timeouts are retried by fetch() too; five retries at a
                 # 40s timeout meant 200s+ on a single unresponsive host.
-                read=2,
-                status=self.max_retries,
-                backoff_factor=0.8,
+                read=1,
+                # WAFs answer 503/429 to nothing but a real browser; retrying
+                # only burns backoff sleeps on URLs that will never succeed.
+                status=0,
+                backoff_factor=0,
                 status_forcelist=RETRY_ON_STATUS,
                 allowed_methods=frozenset(["GET", "HEAD"]),
                 respect_retry_after_header=True,

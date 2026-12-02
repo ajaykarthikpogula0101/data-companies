@@ -36,17 +36,19 @@ HOMEPAGE_TIMEOUT = 40
 CAREER_TIMEOUT = 45
 CAREER_PAGE_TIMEOUT = 45
 JOB_DETAIL_TIMEOUT = 35
-WEB_SEARCH_TIMEOUT = 30
+WEB_SEARCH_TIMEOUT = _env_int("JOB_SCRAPER_SEARCH_TIMEOUT", 30)
 SEARCH_TIMEOUT = WEB_SEARCH_TIMEOUT
 
 DEFAULT_WORKERS = _env_int("JOB_SCRAPER_WORKERS", 10)
 
 # ---------------------------------------------------------------------------
-# Retry / backoff.
+# Retry / backoff.  Kept low: WAF-protected career sites answer 503/403 to
+# everything, and 5 full retry chains at these timeouts took minutes per URL,
+# longer than the company budget that was supposed to bound each company.
 # ---------------------------------------------------------------------------
-MAX_RETRIES = 5
-RETRY_BACKOFF_BASE = 1.0          # seconds; attempt N waits BASE * 2**N + jitter
-RETRY_BACKOFF_MAX = 20.0          # per-sleep ceiling
+MAX_RETRIES = 2
+RETRY_BACKOFF_BASE = 0.5           # seconds; attempt N waits BASE * 2**N + jitter
+RETRY_BACKOFF_MAX = 10.0           # per-sleep ceiling
 RETRY_ON_STATUS = (408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
 
 # Small-company sites very often have expired or self-signed certificates.
@@ -76,7 +78,7 @@ BROWSER_LOAD_MORE_CLICKS = 40     # "load more" clicks per rendered page
 BROWSER_WORKERS = _env_int("JOB_SCRAPER_BROWSER_WORKERS", 2)
 
 # Search-engine reliability
-SEARCH_MAX_ATTEMPTS = 3           # attempts per engine per query
+SEARCH_MAX_ATTEMPTS = _env_int("JOB_SCRAPER_SEARCH_ATTEMPTS", 3)  # per engine per query
 SEARCH_ENGINE_MAX_FAILURES = 5    # consecutive failures before cooldown
 SEARCH_ENGINE_COOLDOWN = 300      # seconds an engine stays benched
 SEARCH_CACHE_TTL = 3600

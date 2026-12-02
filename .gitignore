@@ -70,3 +70,10 @@ b2c2_careers_sample.html
 scraping-results.json
 smoke-test-*.json
 vm_key.pub
+
+# Run artifacts (pid/err/progress/bak) - never commit
+*.pid
+*.err
+*.progress
+*.bak
+*.bak.*

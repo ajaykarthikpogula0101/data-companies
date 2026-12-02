@@ -377,8 +377,14 @@ def _merge_jobs(list_of_lists):
     return list(seen.values())[:MAX_JOBS_PER_COMPANY]
 
 
-def parse_generic(session, url):
-    """Best-effort parser: JSON-LD on the page + crawl job detail links."""
+def parse_generic(session, url, deadline=None):
+    """Best-effort parser: JSON-LD on the page + crawl job detail links.
+
+    ``deadline`` (epoch seconds) bounds the whole walk: listing pages and job
+    detail links are each fetched one at a time, and on a page with hundreds
+    of slow links that used to run far past the company budget.
+    """
+    import time
     html = session.fetch_text(url, timeout=CAREER_PAGE_TIMEOUT)
     if not html:
         return []
@@ -394,6 +400,8 @@ def parse_generic(session, url):
     listing_queue = _extract_listing_page_links(html, url)
     listing_seen = set()
     while listing_queue and len(listing_seen) < MAX_LISTING_PAGES:
+        if deadline is not None and time.time() > deadline:
+            break
         listing_url = listing_queue.pop(0)
         if listing_url.rstrip("/") == url.rstrip("/"):
             continue
@@ -418,6 +426,8 @@ def parse_generic(session, url):
     job_links = list(dict.fromkeys(job_links))[:MAX_JOB_DETAIL_PAGES]
     detail_jobs = []
     for link in job_links:
+        if deadline is not None and time.time() > deadline:
+            break
         detail = session.fetch_text(link, timeout=JOB_DETAIL_TIMEOUT)
         if not detail:
             continue

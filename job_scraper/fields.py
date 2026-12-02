@@ -543,13 +543,16 @@ def infer_education(text):
     etype = _first_match(_EDUCATION_TYPES, text)
     stream = _first_match(_EDUCATION_STREAMS, text)
     qualification = ""
+    # Trailing \b keeps "mba" from matching inside "mbat" and "rn" inside
+    # "rnursing"; the 400-char window captures the full qualification
+    # sentence instead of cutting it off after the first 90 characters.
     match = re.search(
         r"((?:bachelor'?s?|master'?s?|associate'?s?|doctoral|ph\.?d|diploma|"
         r"b\.?sc|m\.?sc|b\.?tech|m\.?tech|mba|bsn|msn|\brn\b|\blpn\b|"
-        r"high\s+school)"
-        r"[^.;\n]{0,90})", text, re.IGNORECASE)
+        r"high\s+school)\b"
+        r"[^.;\n]{0,400})", text, re.IGNORECASE)
     if match:
-        qualification = clean_text(match.group(1), max_len=160)
+        qualification = clean_text(match.group(1), max_len=500)
     return etype, stream, qualification
 
 

@@ -356,25 +356,36 @@ def slug_matches_company(slug, name, min_len=4):
     "Accenture GmbH"; "ngs" matches "National Geographic Society" only through
     its initials, which is accepted when the slug is exactly the initials of
     the distinctive+generic words (3+ letters).
+
+    A shared distinctive word is NOT enough on its own: "redwoodsoftware"
+    must not match "Redwood Area School District".  The slug has to line up
+    with the squashed name as a whole, or account for at least two name words.
     """
     slug = re.sub(r"[^a-z0-9]+", "", (slug or "").lower())
     if not slug or len(slug) < 2:
         return False
-    distinct = distinctive_tokens(name)
     tokens = all_tokens(name)
     if not tokens:
         return False
-    # 1. a distinctive token of useful length is inside the slug
-    for token in distinct:
-        if len(token) >= min_len and token in slug:
-            return True
-    # 2. the slug is (a prefix of) the squashed name -- covers "abbott" for
-    #    "Abbott Laboratories de Mexico" only via rule 1, but "vfcorp" for
-    #    "VF Services" via this rule when the slug repeats two name words
     squashed = _squash(tokens)
-    if len(slug) >= 5 and (squashed.startswith(slug) or slug in squashed and
-                           sum(1 for t in tokens if t in slug) >= 2):
+    # 1. the slug and the squashed name line up from the start (covers
+    #    "accenture" for "Accenture GmbH", "eurofins" for "Eurofins
+    #    Scientific", "redwoodsoftware" for "Redwood Software").  A generic
+    #    word alone ("state") is not enough.
+    distinct = distinctive_tokens(name)
+    # 0. the slug is exactly a distinctive brand word ("acme", "vena")
+    if any(t == slug for t in distinct if len(t) >= 3):
         return True
+    aligned = (squashed.startswith(slug) or slug.startswith(squashed))
+    if len(slug) >= 5 and aligned:
+        if any(t in slug for t in distinct) or sum(1 for t in tokens if t in slug) >= 2:
+            return True
+    # 2. at least two name words explain most of the slug
+    present = [t for t in tokens if t in slug]
+    if len(present) >= 2:
+        coverage = sum(len(t) for t in present) / float(len(slug))
+        if coverage >= 0.6:
+            return True
     # 3. exact initials of a multi-word name ("ngs" == National Geographic Society)
     if len(tokens) >= 3 and len(slug) >= 3:
         initials = "".join(t[0] for t in tokens)

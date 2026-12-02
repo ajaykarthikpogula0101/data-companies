@@ -189,7 +189,7 @@ def _ats_info(ats, url, captured):
     return info
 
 
-def _dispatch(session, ats, url, captured):
+def _dispatch(session, ats, url, captured, deadline=None):
     info = _ats_info(ats, url, captured)
     if ats == "smartrecruiters" and not info.get("board"):
         return []
@@ -227,7 +227,12 @@ def _dispatch(session, ats, url, captured):
         logging.getLogger("job_scraper").info(
             "Parsing %s board %s", ats, info.get("base_url") or info.get("board"))
         try:
-            jobs = parser(session, info) or []
+            import inspect
+            params = inspect.signature(parser).parameters
+            if "deadline" in params:
+                jobs = parser(session, info, deadline=deadline) or []
+            else:
+                jobs = parser(session, info) or []
         except Exception:
             jobs = []
         logging.getLogger("job_scraper").info(
@@ -889,7 +894,7 @@ def process_company_details(company_row, session=None, enable_search=True):
             if ats in _KNOWN_GENERIC:
                 found_jobs.extend(parse_generic(session, board_url))
             else:
-                board_jobs = _dispatch(session, ats, board_url, captured)
+                board_jobs = _dispatch(session, ats, board_url, captured, deadline=None)
                 found_jobs.extend(board_jobs or parse_generic(session, board_url))
             if found_jobs:
                 discovery.update({
@@ -1073,16 +1078,16 @@ def process_company_details(company_row, session=None, enable_search=True):
                     "ATS handoff %s -> %s (%s)", cand, ats_url, ats)
             if ats in _KNOWN_GENERIC:
                 probed = parsers_ats.probe_json_board(session, ats_url, ats)
-                jobs.extend(probed or parse_generic(session, ats_url))
+                jobs.extend(probed or parse_generic(session, ats_url, deadline=deadline))
             else:
-                ats_jobs = _dispatch(session, ats, ats_url, cap)
+                ats_jobs = _dispatch(session, ats, ats_url, cap, deadline=deadline)
                 jobs.extend(ats_jobs)
                 # A recognised board the API parser cannot read: try the
                 # vendor-agnostic JSON endpoints, then fall back to HTML.
                 if not ats_jobs and ats_url not in tried:
                     tried.add(ats_url)
                     probed = parsers_ats.probe_json_board(session, ats_url, ats)
-                    jobs.extend(probed or parse_generic(session, ats_url))
+                    jobs.extend(probed or parse_generic(session, ats_url, deadline=deadline))
             # Point the audit trail at the board where the jobs actually are.
             if ats_url != cand and jobs:
                 discovery.update({
@@ -1093,7 +1098,7 @@ def process_company_details(company_row, session=None, enable_search=True):
                 })
         elif cand_html:
             # generic: parse the candidate page directly
-            jobs.extend(parse_generic(session, cand))
+            jobs.extend(parse_generic(session, cand, deadline=deadline))
 
         # Whether or not an ATS was recognised, mine the page itself for job
         # links, follow its pagination to the end, and pick up inline
@@ -1124,12 +1129,12 @@ def process_company_details(company_row, session=None, enable_search=True):
                     if sub_ats not in sources:
                         sources.append(sub_ats)
                     if sub_ats in _KNOWN_GENERIC:
-                        jobs.extend(parse_generic(session, sub_url))
+                        jobs.extend(parse_generic(session, sub_url, deadline=deadline))
                     else:
-                        found = _dispatch(session, sub_ats, sub_url, sub_cap)
-                        jobs.extend(found or parse_generic(session, sub_url))
+                        found = _dispatch(session, sub_ats, sub_url, sub_cap, deadline=deadline)
+                        jobs.extend(found or parse_generic(session, sub_url, deadline=deadline))
                 else:
-                    jobs.extend(parse_generic(session, sub))
+                    jobs.extend(parse_generic(session, sub, deadline=deadline))
                 jobs.extend(_extract_and_process_paginated_content(
                     session, sub, sub_html, homepage_url, deadline=deadline))
 
@@ -1246,7 +1251,7 @@ def _extract_and_process_job_links(session, career_page_url, html, base_url,
         if not job_html:
             continue
 
-        detail_jobs = parse_generic(session, job_url)
+        detail_jobs = parse_generic(session, job_url, deadline=deadline)
         for job in detail_jobs or []:
             if not job.get("source"):
                 job["source"] = "career_page_job_link"
@@ -1295,7 +1300,7 @@ def _extract_and_process_paginated_content(session, career_page_url, html, base_
             continue
         pages_done += 1
 
-        page_jobs = parse_generic(session, page_url)
+        page_jobs = parse_generic(session, page_url, deadline=deadline)
         for job in page_jobs or []:
             if not job.get("source"):
                 job["source"] = "career_page_pagination"

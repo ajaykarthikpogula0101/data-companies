@@ -114,3 +114,42 @@ def clean_url(url):
     url = (url or "").strip()
     url = _TRAILING_RE.sub("", url)
     return url
+
+
+# Languages whose non-English postings are translated with the local Argos
+# models.  A URL whose first path segment is one of these is rewritten to the
+# English locale so the scrape itself picks up English pages where the site
+# serves them, which is far cheaper than translating afterwards.
+_LANGUAGE_CODES = {
+    "de", "fr", "es", "pt", "it", "nl", "ru", "ja", "sv", "da", "vi", "no",
+    "ko", "cs", "id", "pl", "tr", "ar", "zh", "uk", "ro", "hu", "el", "fi",
+}
+_LOCALE_SEGMENT_RE = re.compile(r"^([a-z]{2})(?:[-_][A-Za-z]{2})?$")
+
+
+def english_locale_url(url):
+    """Rewrite a URL's leading locale segment to English (de/ -> en/, de-DE/
+    -> en/).  URLs without a non-English leading locale are returned unchanged.
+
+    Only the FIRST path segment is touched, and only when it looks exactly
+    like a language/locale token, so ordinary paths (/jobs, /karriere, ...)
+    are never rewritten.
+    """
+    url = ensure_https((url or "").strip())
+    if not url:
+        return ""
+    try:
+        parsed = urlparse(url)
+        segments = [s for s in parsed.path.split("/") if s]
+    except Exception:
+        return url
+    if not segments:
+        return url
+    match = _LOCALE_SEGMENT_RE.match(segments[0])
+    if not match or match.group(1).lower() not in _LANGUAGE_CODES:
+        return url
+    if match.group(1).lower() == "en":
+        return url
+    new_path = "/en/" + "/".join(segments[1:])
+    return "%s://%s%s" % (parsed.scheme or "https", parsed.netloc,
+                          new_path.rstrip("/"))

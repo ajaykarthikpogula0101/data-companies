@@ -431,7 +431,7 @@ def _personio_item(item, slug, base):
 # ---------------------------------------------------------------------------
 # Workday (cxs JSON endpoint)
 # ---------------------------------------------------------------------------
-def parse_workday(session, info):
+def parse_workday(session, info, deadline=None):
     """List every posting on a Workday board, then enrich each from its detail
     endpoint.
 
@@ -444,7 +444,11 @@ def parse_workday(session, info):
     * job details are fetched from ``/wday/cxs/{tenant}/{site}{externalPath}``,
       which is where the description, real posted date and time type live.
       Without it every Workday row had a title and nothing else.
+
+    ``deadline`` (epoch seconds) bounds the paging pass so a giant board can
+    no longer hold a worker past the company budget.
     """
+    import time
     base = (info.get("base_url") or "").rstrip("/")
     tenant = info.get("tenant") or ""
     domain = info.get("domain") or tenant
@@ -478,10 +482,21 @@ def parse_workday(session, info):
             j = make_job("workday", it.get("title"))
             ext = it.get("externalPath") or ""
             if ext:
-                j["job_url"] = base + ext if ext.startswith("/") else base + "/" + ext
+                # Public job URLs need the career-site path segment:
+                # https://{tenant}.wd{N}.myworkdayjobs.com/{site}/job/...
+                # without it Workday answers 404 and redirects to
+                # community.workday.com/invalid-url.  Some boards return an
+                # externalPath that already carries the site, so only prefix
+                # it when it is absent.
+                if domain and not re.match(
+                        r"^/%s(/|$)" % re.escape(domain), ext, re.I):
+                    j["job_url"] = "%s/%s%s" % (
+                        base, domain, ext if ext.startswith("/") else "/" + ext)
+                else:
+                    j["job_url"] = base + (ext if ext.startswith("/") else "/" + ext)
                 paths.append((j, ext))
             else:
-                j["job_url"] = base
+                j["job_url"] = base + ("/" + domain if domain else "")
             j["posted_date"] = parse_date(it.get("postedOn") or it.get("postedOnDateTime"))
             j["employment_type"] = clean_text(it.get("jobRequisitionType")
                                               or it.get("workerType") or it.get("timeType"))
@@ -499,6 +514,8 @@ def parse_workday(session, info):
     done = len(first) < page_size
     with ThreadPoolExecutor(max_workers=batch) as pool:
         while not done and offset < MAX_ATS_API_OFFSET:
+            if deadline is not None and time.time() > deadline:
+                break
             offsets = [offset + i * page_size for i in range(batch)
                        if offset + i * page_size < MAX_ATS_API_OFFSET]
             results = sorted(pool.map(fetch_page, offsets), key=lambda r: r[0])
@@ -517,6 +534,9 @@ def parse_workday(session, info):
     # Detail pass: description, canonical posted date, time type, req id.
     # Leadership titles first (see leadership.prioritize): a 5,000-posting
     # board only gets MAX_ATS_DETAIL_ENRICH detail fetches.  Also concurrent.
+    # Skipped entirely when the company budget is already exhausted.
+    if deadline is not None and time.time() > deadline:
+        return jobs
     from .leadership import prioritize
     chosen = prioritize(paths, lambda pair: pair[0].get("job_title"))[:MAX_ATS_DETAIL_ENRICH]
 
@@ -624,7 +644,8 @@ def workday_info_from_url(url):
 # ---------------------------------------------------------------------------
 # SuccessFactors (classic jobsearch endpoint + microdata detail pages)
 # ---------------------------------------------------------------------------
-def parse_successfactors(session, info):
+def parse_successfactors(session, info, deadline=None):
+    import time
     base = info.get("base_url") or ""
     if not base:
         return []
@@ -635,6 +656,8 @@ def parse_successfactors(session, info):
     job_links = []
     seen = set()
     for start in range(0, MAX_ATS_API_OFFSET, 50):
+        if deadline is not None and time.time() > deadline:
+            break
         search = "https://%s/jobsearch/search?q=&location=&num=50&start=%d" % (host, start)
         html = session.fetch_text(search, timeout=CAREER_PAGE_TIMEOUT)
         if not html:
