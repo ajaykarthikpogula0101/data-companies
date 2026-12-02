@@ -3,6 +3,14 @@ $repo = "C:\Users\nayar\OneDrive\Desktop\Hiring\data-companies"
 $log  = Join-Path $repo "git_autocommit.log"
 Set-Location $repo
 
+# Single-instance guard: if another watcher is running, exit quietly.
+$existing = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*git_autocommit_watch.ps1*' }
+if ($existing) {
+    Add-Content $log ("{0} WATCHER SKIPPED (already running PID {1})" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $existing.ProcessId)
+    exit 0
+}
+
 # Only watch code/config files; never runtime artifacts or data.
 $exts = @(".py", ".ps1", ".bat", ".md", ".txt", ".json", ".gitignore", "requirements.txt")
 $ignore = @(".log", ".err", ".pid", ".progress", ".bak", ".csv", ".xlsx", ".zip")
